@@ -17,6 +17,8 @@ and aux destination shows, layer by layer.
   sources.
 - **Setup**: the processor address, Allow controls, the operator (multi-operator mode), and every frame
   of the system with its software, address, power supplies and cards.
+- **Rack lights** (controller 0.27.0 or later): each frame as a rack object for the unit's LED tape, critical
+  when it drops out or a card fails, warning for power or mixed software.
 
 On a taller touchscreen (1920×1080) Presets uses only as many rows as the presets need (up to five) and
 draws every screen's preview and program under them, so a recalled preset can be seen landing on preview.

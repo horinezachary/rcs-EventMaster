@@ -17,8 +17,8 @@
 // On a larger deck (controller 0.21.0+) presets fill every row but the bottom one, and the bottom row
 // keeps the page key first and PREVIEW, PROGRAM, CUT and TAKE last, with more presets in between.
 
-import { defineModule, type Ctx, type KeySetParams } from '@rcs/module-sdk';
-import { DEFAULT_PORT, VIDEO_STATUS, type Dest, type LayerUse } from './e2.js';
+import { defineModule, type Ctx, type KeySetParams, type RackObject } from '@rcs/module-sdk';
+import { DEFAULT_PORT, rackObjects, VIDEO_STATUS, type Dest, type LayerUse } from './e2.js';
 import { Processor, type Auth } from './processor.js';
 
 export interface State {
@@ -83,6 +83,10 @@ interface Runtime {
   proc: Processor | null;
   view: View;
   ctx: C;
+  /** The rack objects as last sent, so the list goes out only when it changes. */
+  rack: string;
+  /** A rack.set was refused and logged; quiet until one succeeds. */
+  rackWarned: boolean;
 }
 let rt: Runtime | null = null;
 
@@ -165,6 +169,7 @@ function connect(ctx: C, force = false): void {
   old?.stop();
   rt.proc = null;
   if (!address) {
+    void report(ctx, []); // no processor: the frames last reported are no longer watched
     ctx.status('disconnected', 'Set the processor address in Setup').catch(() => {});
     draw(ctx).catch(() => {});
     return;
@@ -178,10 +183,30 @@ function connect(ctx: C, force = false): void {
   });
   p.on('change', () => {
     if (rt?.proc !== p) return;
+    void report(ctx, rackObjects(p.frame, p.seenFrames, !p.ready, p.host));
     clampPage(ctx).then(() => draw(ctx)).catch(() => {}); // the controller may be gone
   });
   ctx.status('connecting', `Connecting to ${address}…`).catch(() => {});
   p.start();
+}
+
+/**
+ * Tells the unit's rack lights how each frame is doing, when that changes. Controllers before 0.27.0 have no
+ * ctx.rack. A refusal is logged once, not on every poll, and never stops the module.
+ */
+async function report(ctx: C, list: RackObject[]): Promise<void> {
+  const r = rt;
+  const json = JSON.stringify(list);
+  if (!r || json === r.rack) return;
+  r.rack = json;
+  try {
+    await ctx.rack?.set(list);
+    r.rackWarned = false;
+  } catch (e) {
+    if (r.rackWarned) return;
+    r.rackWarned = true;
+    await ctx.log('warning', `Rack lights not updated: ${(e as Error).message}`).catch(() => {});
+  }
 }
 
 async function clampPage(ctx: C): Promise<void> {
@@ -398,7 +423,7 @@ export default defineModule<State, Config>({
 
   async start(ctx) {
     rt?.proc?.stop();
-    rt = { proc: null, view: 'presets', ctx };
+    rt = { proc: null, view: 'presets', ctx, rack: '[]', rackWarned: false };
     await ctx.state.init({ presetPage: 0 });
     await ctx.strip.set([
       { id: 'presets', label: 'Presets', icon: 'assets/presets.svg' },

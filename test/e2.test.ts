@@ -1,6 +1,6 @@
 // The JSON-RPC client and parsers against the simulator and against the manual's shapes.
 import { afterEach, describe, expect, it } from 'vitest';
-import { applyContent, frameWarnings, parseDestinations, parseFrame, parseFrames, parseOutputMap, parsePower, parsePresets, rpc, type ScreenDest } from '../src/e2.js';
+import { applyContent, frameWarnings, parseDestinations, parseFrame, parseFrames, parseOutputMap, parsePower, parsePresets, rackObjects, rpc, type ScreenDest } from '../src/e2.js';
 import { Processor } from '../src/processor.js';
 import { SimE2 } from '../src/sim/e2.js';
 
@@ -115,6 +115,41 @@ describe('multi-frame systems', () => {
     const info = parseFrames({ System: { FrameCollection: { Frame: frame(1) } } }, parsePower({ other: { PwrStatus1: 3 } }));
     expect(info.frames.length).toBe(1);
     expect(info.frames[0]!.power).toEqual([{ supply: 1, status: 3 }]);
+  });
+
+  it('reports every frame as a rack object, one that dropped out as critical', () => {
+    const seen = new Map([['00:0b:ab:00:00:01', 'FRAME 1'], ['00:0b:ab:00:00:02', 'FRAME 2'], ['00:0b:ab:00:00:03', 'FRAME 3']]);
+    const info = parseFrames({ System: { FrameCollection: { Frame: [frame(1), frame(2)] } } }, [], '10.0.0.1');
+    expect(rackObjects(null, seen, false, '10.0.0.1')).toEqual([]);
+    expect(rackObjects(info, seen, false, '10.0.0.1')).toEqual([
+      { id: '00:0b:ab:00:00:01', label: 'FRAME 1', status: 'good' },
+      { id: '00:0b:ab:00:00:02', label: 'FRAME 2', status: 'good' },
+      { id: '00:0b:ab:00:00:03', label: 'FRAME 3', status: 'critical' }
+    ]);
+  });
+
+  it('gives power and mixed software a warning, a card fault critical', () => {
+    const status = (frames: object[], power: object = {}) => rackObjects(parseFrames({ System: { FrameCollection: { Frame: frames } } }, parsePower(power)), new Map(), false, '').map((o) => o.status);
+    expect(status([frame(1), frame(2)], { '00:0b:ab:00:00:02': { PwrStatus1: 3, PwrStatus2: 2 } })).toEqual(['good', 'warning']);
+    expect(status([frame(1), frame(2, { Version: '9.1.0.4' })])).toEqual(['warning', 'warning']);
+    expect(status([frame(1, { Version: '9.1.0.4' }), frame(2, { SysCard: { CardStatusLabel: 'Error', CardTypeLabel: 'System' } })])).toEqual(['warning', 'critical']);
+  });
+
+  it('with the host not answering: the host critical and the rest warning, or all critical when the host is not known', () => {
+    const seen = new Map([['00:0b:ab:00:00:03', 'FRAME 3']]);
+    const info = parseFrames({ System: { FrameCollection: { Frame: [frame(1), frame(2)] } } }, [], '10.0.0.2');
+    expect(rackObjects(info, seen, true, '10.0.0.2').map((o) => o.status)).toEqual(['warning', 'critical', 'warning']);
+    expect(rackObjects(info, seen, true, 'e2.local').map((o) => o.status)).toEqual(['critical', 'critical', 'critical']);
+  });
+
+  it('keeps rack objects within the host limits', () => {
+    const long = frame(1, { id: 'a'.repeat(80) });
+    const many = Array.from({ length: 70 }, (_, i) => frame(i, { id: `f${i}`, Name: `${'X'.repeat(50)}${i}` }));
+    const list = rackObjects(parseFrames({ System: { FrameCollection: { Frame: [long, long, ...many] } } }), new Map(), false, '');
+    expect(list.length).toBe(64);
+    expect(list[0]!.id).toBe('a'.repeat(64));
+    expect(list[1]!.id).toBe('f0'); // the repeated id is left out
+    expect([...list[1]!.label].length).toBe(40);
   });
 
   it('notices a frame dropping out of the system and coming back', async () => {
