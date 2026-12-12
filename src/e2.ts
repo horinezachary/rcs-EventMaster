@@ -8,6 +8,7 @@
 // cut, savePreset, deletePreset).
 
 import http from 'node:http';
+import type { RackObject, RackStatus } from '@rcs/module-sdk';
 
 export const DEFAULT_PORT = 9999;
 
@@ -357,6 +358,33 @@ export function frameWarnings(info: FrameInfo, lost: string[] = []): string[] {
     for (const c of f.cards) if (c.fault) out.push(`${f.name}: ${c.slot === 'Sys' ? 'system card' : `slot ${c.slot}`} ${c.type}: ${c.status}`);
   }
   return out;
+}
+
+/**
+ * The frames as rack objects for the unit's rack lights: every frame in the system, then every frame seen
+ * since the module started that has dropped out (seen: id to name). Critical: dropped out, or a card fault.
+ * Warning: a power supply without power or DC, or frames running different software (all of them, since no
+ * one frame is at fault). When the host stops answering (offline) nothing is known of the others: the
+ * frame at the configured address is critical and the rest warning, and with no frame at that address the
+ * host cannot be told apart, so all are critical.
+ */
+export function rackObjects(info: FrameInfo | null, seen: ReadonlyMap<string, string>, offline: boolean, host: string): RackObject[] {
+  if (!info) return [];
+  const mixed = new Set(info.frames.map((f) => f.version).filter(Boolean)).size > 1;
+  const hostKnown = info.frames.some((f) => f.ip === host);
+  const status = (f: Frame | undefined): RackStatus => {
+    if (offline) return hostKnown && f?.ip !== host ? 'warning' : 'critical';
+    if (!f || f.cards.some((c) => c.fault)) return 'critical';
+    return mixed || f.power.some((p) => p.status === 1 || p.status === 2) ? 'warning' : 'good';
+  };
+  const out = new Map<string, RackObject>();
+  for (const [raw, name] of [...info.frames.map((f) => [f.id, f.name] as const), ...seen]) {
+    const id = raw.slice(0, 64);
+    // The host refuses the whole list over an empty or repeated id; seen repeats the frames still present.
+    if (!id || out.has(id)) continue;
+    out.set(id, { id, label: [...name].slice(0, 40).join(''), status: status(info.frames.find((f) => f.id === raw)) });
+  }
+  return [...out.values()].slice(0, 64);
 }
 
 export function parsePower(r: any): FrameInfo['power'] {

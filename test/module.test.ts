@@ -151,6 +151,28 @@ describe('module', () => {
     expect(e2!.commands).toEqual([]);
   });
 
+  it('reports each frame to the rack lights when it changes, and the host as critical when it stops answering', async () => {
+    await start();
+    await until(() => sim!.rack.length === 1);
+    expect(sim!.rack).toEqual([{ id: '00:0b:ab:00:00:01', label: 'FRAME 1', status: 'good' }]);
+    const sent = sim!.rack;
+    await new Promise((r) => setTimeout(r, 400)); // several polls with nothing changed: nothing sent
+    expect(sim!.rack).toBe(sent);
+    e2!.setFrames(2);
+    e2!.frames[1]!.psu[0] = 1;
+    await until(() => sim!.rack.map((o) => o.status).join() === 'good,warning');
+    e2!.frames[1]!.present = false;
+    await until(() => sim!.rack.map((o) => o.status).join() === 'good,critical');
+    expect(sim!.rack[1]).toEqual({ id: '00:0b:ab:00:00:02', label: 'FRAME 2', status: 'critical' });
+    e2!.frames[1]!.present = true;
+    e2!.frames[1]!.psu[0] = 3;
+    await until(() => sim!.rack.map((o) => o.status).join() === 'good,good');
+    e2!.silent = true;
+    await until(() => sim!.rack.map((o) => o.status).join() === 'critical,warning', 9000);
+    expect(sim!.logs.filter((l) => l.level === 'warning')).toEqual([]);
+    expect(e2!.commands).toEqual([]);
+  });
+
   it('shows offline keys when the processor goes away', async () => {
     await start();
     e2!.silent = true;

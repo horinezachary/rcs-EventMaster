@@ -65,7 +65,7 @@ export class Processor extends EventEmitter {
   /** Problems across the frames of the system: lost frames, mixed software, power, cards. */
   warnings: string[] = [];
   /** Every frame seen since the module started, so one that drops out of the system is noticed. */
-  private seenFrames = new Map<string, string>();
+  readonly seenFrames = new Map<string, string>();
   sources: Source[] = [];
   presets: Preset[] = [];
   screens: ScreenDest[] = [];
